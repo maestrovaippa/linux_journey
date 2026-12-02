@@ -1,0 +1,271 @@
+CHAPTER 5 - CONTROLLING FILE AND DIRECTORY PERMISSIONS
+Linux Basics for Hackers, my notes and practice
+
+This chapter is about who is allowed to do what with a file or directory. Every file on Linux has an owner, a group, and a set of permissions. If I can read and change these, I can control access to my own files. As a hacker, I also need to know where permissions are set badly, because that is where privilege escalation usually starts.
+
+All my practice was done on Kali as the root user, so the prompt shows root@kali. Some commands only work as root or as the owner of the file, and I mention that where it matters.
+
+
+READING PERMISSIONS WITH ls -l
+
+    ls -l
+
+The long listing shows the permissions, the owner and the group of every file. This is a line from my own practice in /etc:
+
+    -rwxr--r-- 1 homeless root 460 Jan 20 2023 zsh_command_not_found
+
+Reading it from left to right:
+
+    -rwxr--r--        the permissions
+    1                 number of links
+    homeless          the owner of the file
+    root              the group the file belongs to
+    460               size in bytes
+    Jan 20 2023       date it was last modified
+    zsh_command_not_found    the file name
+
+The permission string has 10 characters.
+
+The first character is the type:
+
+    -     a normal file
+    d     a directory
+    l     a link (shortcut) to somewhere else
+
+The next nine characters are three sets of three:
+
+    characters 2 to 4     owner (user)
+    characters 5 to 7     group
+    characters 8 to 10    others (everyone else)
+
+In each set the letters mean:
+
+    r     read
+    w     write
+    x     execute
+
+A dash means that permission is not given.
+
+So -rwxr--r-- means: it is a file, the owner can read, write and execute, the group can only read, and everyone else can only read.
+
+On a directory, the permissions mean something a little different. Read lets me list what is inside, write lets me add or delete files inside, and execute lets me go into the directory with cd.
+
+
+THE NUMBER SYSTEM FOR PERMISSIONS
+
+Every permission has a number value:
+
+    r = 4
+    w = 2
+    x = 1
+
+I add them up for each set. That gives one digit for the owner, one for the group and one for others.
+
+    7 = rwx    (4+2+1)
+    6 = rw-    (4+2)
+    5 = r-x    (4+1)
+    4 = r--    (4)
+    0 = ---    nothing
+
+So rwxr--r-- is 7, then 4, then 4, which makes 744. That matches what I used in my practice below.
+
+Common ones to remember:
+
+    777    everyone can do everything (dangerous, avoid it)
+    755    owner can do everything, others can read and execute (normal for programs and directories)
+    644    owner can read and write, others can only read (normal for text files)
+    600    only the owner can read and write (good for private files)
+
+
+CHANGING PERMISSIONS WITH chmod
+
+There are two ways to use chmod, with numbers or with letters.
+
+Numbers:
+
+    chmod 744 zsh_command_not_found
+
+Sets the permissions to exactly rwxr--r--. I ran this in /etc and checked with ls -l afterwards, and it showed -rwxr--r-- as expected.
+
+Letters:
+
+    chmod o+x zsh_command_not_found
+
+The letters stand for who: u is the owner (user), g is the group, o is others, a is all. The symbol says what to do: plus adds a permission, minus removes it, equals sets it exactly. Then the letter for the permission.
+
+When I ran o+x, I was adding execute for others. The listing changed from -rwxr--r-- to -rwxr--r-x. Only the last position changed and nothing else, which is the main difference from the number method: letters change just what I say, numbers replace everything.
+
+More examples:
+
+    chmod u+x script.sh      give the owner execute
+    chmod g-w file           take write away from the group
+    chmod a+r file           everyone can read
+    chmod u=rw,go=r file     set owner to rw and group and others to r
+
+Only the owner of a file or root can change its permissions. A normal user trying to chmod a file owned by someone else gets permission denied.
+
+
+CHANGING OWNERSHIP WITH chown
+
+    chown homeless zsh_command_not_found
+
+This gave the file to the user homeless. I ran it as root. The listing before and after:
+
+    before    the owner was root
+    after     -rwxr--r-- 1 homeless root 460 Jan 20 2023 zsh_command_not_found
+
+The owner column changed to homeless, but the group column still says root. chown on its own only changes the owner.
+
+To change the owner and the group together:
+
+    chown homeless:root file
+
+To change only the group:
+
+    chgrp groupname file
+
+Only root can give a file away to another user. A normal user cannot do this. That is another reason it is important to know when I am root and when I am not.
+
+
+DEFAULT PERMISSIONS AND umask
+
+When I create a new file, it gets default permissions without me setting them. The system starts from a base and then takes away whatever the umask says.
+
+    base for files          666
+    base for directories    777
+
+To see the current umask:
+
+    umask
+
+With a umask of 022, new files come out as 644 and new directories as 755. The umask is subtracted from the base, it does not add anything. A stricter umask like 077 means new files are only usable by the owner. It can be changed for the current session by typing umask followed by the new value.
+
+
+SPECIAL PERMISSIONS
+
+There are three extra permission bits beyond the normal ones.
+
+SUID (set user ID, value 4)
+
+When a program has SUID, it runs with the permissions of the file owner, not the person who started it. If the owner is root, then anybody running it gets root power for that program. In the listing it shows up as an s in the owner execute spot, for example -rwsr-xr-x.
+
+A normal example is the passwd command. Normal users need to change their password, which means writing to a protected file, so passwd uses SUID to be able to do that.
+
+SGID (set group ID, value 2)
+
+On a file, it runs with the permissions of the file group. On a directory, new files created inside take the group of the directory instead of the group of the person who made them. It shows as an s in the group execute spot.
+
+Sticky bit (value 1)
+
+Used on shared directories. Everyone can put files there, but each person can only delete their own files. It shows as a t at the end of the permission string.
+
+Setting them:
+
+    chmod 4755 file       SUID plus 755
+    chmod u+s file        SUID
+    chmod 2755 file       SGID plus 755
+    chmod g+s directory   SGID
+    chmod +t directory    sticky bit
+
+If the letter shows as a capital S or capital T, it means the special bit is set but the matching execute permission is not.
+
+
+WHAT I SAW IN /var
+
+I went into /var and ran ls -l to see special permissions on a real system. There were a few interesting things:
+
+    drwxrwsr-x 2 root mail 4096 Nov 3 02:38 mail
+
+The mail directory has an s in the group spot, so SGID is set on it. Anything created inside gets the group mail.
+
+    drwxrwxrwt 10 root root 4096 Dec 2 10:09 tmp
+
+The tmp directory has a t at the end, which is the sticky bit. Everyone can write here, but people can only delete their own files. That makes sense for a temporary directory shared by all users.
+
+    lock -> /run/lock
+    run -> /run
+
+The l at the start means these are links. They point to other places, and their permissions show lrwxrwxrwx because the real permissions belong to the target.
+
+Also, I noticed I could enter the directory just by typing var without cd. I think this works because of how the zsh shell is set up on Kali. In bash I would need to type cd var.
+
+
+FINDING FILES WITH SPECIAL PERMISSIONS
+
+The find command can search the whole system for files with a certain permission. The idea of the book is to look for SUID files owned by root, because those are the first thing to check for privilege escalation.
+
+    find / -user root -perm -4000
+
+I tried something similar for SGID:
+
+    find / -user root -perm 2000
+    find / -user homeless -perm 2000
+
+Both only gave me error messages and no files. The errors were:
+
+    permission denied on /run/user/1000/doc and /run/user/1000/gvfs
+    no such file or directory on a few paths inside /proc
+
+The permission denied on those two is not a real problem, they are special mounted locations that even root cannot read normally. The /proc ones appear because those entries belong to running processes, and they disappear while find is still searching. These errors are harmless and can be hidden by adding this to the end:
+
+    2>/dev/null
+
+The reason I found no files is the way I wrote the permission. With 2000 and no dash, find looks for files whose permissions are exactly 2000, which almost nothing has. With a dash in front, find matches any file that has the SGID bit set no matter what the other permissions are:
+
+    find / -user root -perm -2000 2>/dev/null
+
+So the dash matters. The same goes for SUID, where I use -4000 to match every file with the SUID bit.
+
+
+WHY THIS MATTERS FOR SECURITY
+
+- A SUID program owned by root that can be tricked into running commands gives an attacker root. This is a classic way to escalate privileges.
+- Files set to 777 let anyone change them, which can be abused to replace scripts that run as a more powerful user.
+- Checking for SUID and SGID files is a standard step when auditing a system, both for attackers and for people defending it.
+- On my own systems I should use the lowest permissions that still work, and be careful with chmod 777.
+- Staying logged in as root all the time, like I do on my Kali practice machine, is risky. A mistake as root has no safety net. On a real system a normal user plus sudo is the safer habit.
+
+
+WHAT NEEDS ROOT AND WHAT DOES NOT
+
+    ls -l                        no root needed
+    umask                        no root needed
+    chmod on my own file         no root needed
+    chmod on someone else file   root needed
+    chown                        root needed
+    chgrp                        root, or owner moving the file to a group I belong to
+    find across the whole system root helps, otherwise many permission denied errors
+
+
+QUICK REFERENCE
+
+    Show permissions               ls -l
+    Set permissions with numbers   chmod 744 file
+    Add execute for others         chmod o+x file
+    Take write from group          chmod g-w file
+    Change owner                   chown user file
+    Change owner and group         chown user:group file
+    Change group only              chgrp group file
+    Show default permissions mask  umask
+    Set SUID                       chmod u+s file
+    Set SGID                       chmod g+s directory
+    Set sticky bit                 chmod +t directory
+    Find SUID files                find / -user root -perm -4000 2>/dev/null
+    Find SGID files                find / -user root -perm -2000 2>/dev/null
+
+
+PROBLEMS I RAN INTO
+
+- My find for SGID files gave no results. The cause was leaving out the dash in front of 2000, so find matched exact permissions only.
+- I got a lot of permission denied and no such file messages from find, even as root. These come from special locations and from processes that end during the search, and they can be hidden with 2>/dev/null.
+
+
+WHAT I LEARNED
+
+- The permission string is read in three sets: owner, group, others
+- Numbers are just r=4, w=2, x=1 added together
+- chmod with letters changes only part of the permissions, chmod with numbers replaces all of them
+- chown changes only the owner unless I add a group after a colon
+- The s in a listing means SUID or SGID, and the t means the sticky bit
+- The dash in front of the number in find perm makes a big difference
+- Looking for root owned SUID files is one of the first checks for privilege escalation
